@@ -1,0 +1,46 @@
+name: Measure go-redis package archive
+
+on:
+  push:
+    branches: [ci/go4468-archive-baseline]
+    paths: [.github/workflows/go4468-archive-baseline.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Measure stock versions
+        env:
+          GOTOOLCHAIN: local
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go env GOOS GOARCH
+          printf 'version\tfixture\tarchive_bytes\n'
+          work=$(mktemp -d)
+          for version in v9.22.0 v9.23.0 v9.24.1 e166d5c5fd36dc98e81ac6399a312e9222fde0b1; do
+            for fixture in options blank; do
+              dir="$work/$version/$fixture"
+              mkdir -p "$dir"
+              cd "$dir"
+              printf 'module example.com/redis-archive-repro\n\ngo 1.27\n' > go.mod
+              go get "github.com/redis/go-redis/v9@$version" >&2
+              if [[ "$fixture" == options ]]; then
+                printf 'package repro\n\nimport "github.com/redis/go-redis/v9"\n\nvar X *redis.Options\n' > options.go
+              else
+                printf 'package repro\n\nimport _ "github.com/redis/go-redis/v9"\n' > options.go
+              fi
+              archive=$(go list -mod=mod -export -f '{{.Export}}' .)
+              test -s "$archive"
+              printf '%s\t%s\t%s\n' "$version" "$fixture" "$(wc -c < "$archive")"
+            done
+          done
